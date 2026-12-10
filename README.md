@@ -57,15 +57,6 @@ flask run --host 0.0.0.0 --port 5000
   - 動画: mp4 / webm / ogg / ogv / mov / m4v（ブラウザ互換性のため H.264 の mp4 を推奨）
   - 画像: png / jpg / jpeg / gif / webp / bmp
 
-### サンプル動画
-サンプルの各ステップには、架空の申請画面を操作している風の 6 秒のサンプル動画を割り当ててあります
-（`videos/サンプル動画/` の中）。動画・画像が未登録のステップにまとめてサンプル動画を作るには、次を実行します
-（`pip install pillow numpy imageio imageio-ffmpeg` が必要）。
-
-```powershell
-flask sample-videos
-```
-
 ## ファイル構成
 
 | ファイル | 内容 |
@@ -119,5 +110,3 @@ flask sample-videos
   `waitress-serve --host 0.0.0.0 --port 5000 app:app` で起動することもできます。
 - Linux で共有ファイルサーバーの動画・画像を使う場合は、起動前に `VIDEO_DIRS` にマウント先を指定するか、
   起動後に管理画面の「動画フォルダ」で追加してください。
-- 以前のバージョンでアップロードした動画（`instance/uploads/`）は、そのまま再生できます。
-  管理画面で選び直すと、フォルダの動画・画像に入れ替わります。

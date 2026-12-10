@@ -458,7 +458,7 @@ ADMIN_EDITOR_HTML = r"""{% extends "admin/_layout.html" %}
             {% else %}
             <video src="{{ s.media.url }}#t=0.1" controls preload="metadata"></video>
             {% endif %}
-            <div class="media-file" title="{{ s.media.path or s.media.name }}">{{ s.media.name }}</div>
+            <div class="media-file" title="{{ s.media.path }}">{{ s.media.name }}</div>
             {% elif s.media.missing %}
             <div class="media-missing">
               <span class="media-drop-icon">⚠</span>
@@ -560,7 +560,7 @@ body {
   min-height: 100vh;
 }
 a { color: var(--primary); }
-h1, h2, h3 { line-height: 1.35; }
+h1, h2 { line-height: 1.35; }
 
 /* ---------- ヘッダー ---------- */
 .topbar {
@@ -1007,7 +1007,6 @@ MANUAL_JS = r"""/* 動画手順書のステップ切り替え（動画・画像 
   var dataEl = document.getElementById('steps-data');
   if (!dataEl) return;
   var steps = JSON.parse(dataEl.textContent);
-  if (!steps.length) return;
 
   var $ = function (id) { return document.getElementById(id); };
   var done = $('done');
@@ -1467,7 +1466,7 @@ ADMIN_JS = r"""/*
     function fileRowsSingle(files) {
       return files.map(function (f) {
         var icon = f.kind === 'image' ? '🖼' : '🎬';
-        return row('button', 'fs-row file', function () { assign(f); }, [iconCell(icon), nameCell(f.name), fileMeta(f)]);
+        return row('button', 'fs-row', function () { assign(f); }, [iconCell(icon), nameCell(f.name), fileMeta(f)]);
       });
     }
 
@@ -1495,7 +1494,7 @@ ADMIN_JS = r"""/*
           updateAddButton();
         });
         boxes.push(box);
-        rows.push(row('label', 'fs-row file', null, [box, nameCell(f.name), fileMeta(f)]));
+        rows.push(row('label', 'fs-row', null, [box, nameCell(f.name), fileMeta(f)]));
       });
       return rows;
     }

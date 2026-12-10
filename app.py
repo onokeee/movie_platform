@@ -11,12 +11,11 @@
 このファイルの並び:
     1. 設定            4. 動画フォルダ          7. 管理画面
     2. アプリ本体      5. ステップと動画・画像  8. 管理画面の API
-    3. データベース    6. 利用者画面            9. エラー / サンプル動画 / 起動
+    3. データベース    6. 利用者画面            9. エラー画面
 
 起動（このフォルダで）:  flask run --host 0.0.0.0 --port 5000
     --host 0.0.0.0 … ほかの PC からも開けるようにする（自分の PC だけで使うなら省略）
     --port         … 待ち受けるポート番号
-サンプル動画を作る:      flask sample-videos
 """
 import hashlib
 import json
@@ -28,9 +27,8 @@ from datetime import datetime
 from functools import wraps
 from pathlib import Path
 
-import click
 from flask import (Flask, Response, abort, flash, g, jsonify, redirect, render_template,
-                   request, send_file, send_from_directory, session, url_for)
+                   request, send_file, session, url_for)
 from jinja2 import DictLoader
 
 import assets
@@ -63,7 +61,6 @@ def split_dirs(raw):
 BASE_DIR = Path(__file__).resolve().parent
 INSTANCE_DIR = BASE_DIR / "instance"            # 設定データの置き場（消すと初期状態に戻る）
 DB_PATH = INSTANCE_DIR / "navi.db"
-UPLOAD_DIR = INSTANCE_DIR / "uploads"           # 旧バージョンでアップロードした動画（再生専用で残す）
 
 APP_TITLE = os.getenv("APP_TITLE", "手順ナビゲーション")    # 管理画面で変更するとそちらが優先
 ADMIN_PASSWORD = os.getenv("ADMIN_PASSWORD", "admin")
@@ -204,7 +201,6 @@ CREATE TABLE IF NOT EXISTS steps (
     title          TEXT    NOT NULL,
     comment        TEXT    NOT NULL DEFAULT '',
     media_path     TEXT,                       -- 動画フォルダの中の動画・画像（アプリ内は相対パス、それ以外はサーバー上の絶対パス）
-    video_filename TEXT,                       -- 旧バージョンでアップロードした動画（instance/uploads）
     sort_order     INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS settings (
@@ -598,22 +594,11 @@ def video_dirs_extra():
     return g.video_dirs_extra
 
 
-def save_video_dirs(items):
-    set_setting("video_dirs", json.dumps(items, ensure_ascii=False))
-    get_db().commit()
-    g.pop("video_dirs_extra", None)
-    g.pop("video_roots", None)
-
-
 def video_roots():
     """読んでよい動画フォルダ。1 リクエストで 1 回だけ求める。"""
     if "video_roots" not in g:
         g.video_roots = allowed_dirs(video_dirs_extra())
     return g.video_roots
-
-
-def video_dirs_payload():
-    return {"dirs": dir_status(video_dirs_extra()), "editable": DIRS_EDITABLE}
 
 
 def stored_path(real):
@@ -655,22 +640,7 @@ def step_media(step):
                     "name": display_name(real, video_roots()), "path": real, "missing": False}
         return {"url": None, "kind": kind, "name": os.path.basename(path.replace("\\", "/")),
                 "path": path, "missing": True}
-    if step["video_filename"]:  # 旧バージョンでアップロードした動画
-        return {"url": url_for("uploaded_video", filename=step["video_filename"]), "kind": "video",
-                "name": "以前アップロードした動画", "path": "", "missing": False}
     return {"url": None, "kind": None, "name": "", "path": "", "missing": False}
-
-
-def delete_uploaded(filename):
-    """旧バージョンでアップロードした動画（instance/uploads）を消す。動画フォルダのファイルには触らない。"""
-    if not filename:
-        return
-    try:
-        os.remove(os.path.join(str(UPLOAD_DIR), os.path.basename(filename)))
-    except FileNotFoundError:
-        pass
-    except OSError as e:  # 使用中などで消せなくても、設定の変更は止めない
-        app.logger.warning("アップロード済みの動画を削除できませんでした: %s（%s）", filename, e)
 
 
 # =============================================================================
@@ -692,7 +662,7 @@ def view_node(node_id):
     steps = []
     for s in fetch_steps(node_id):
         media = step_media(s)
-        steps.append({"id": s["id"], "title": s["title"], "comment": s["comment"], "media_url": media["url"],
+        steps.append({"title": s["title"], "comment": s["comment"], "media_url": media["url"],
                       "media_kind": media["kind"], "media_missing": media["missing"]})
     # 最初のステップで「前へ」を押したときに戻る、直前の選択画面
     back_url = url_for("view_node", node_id=path[-2]["id"]) if len(path) > 1 else url_for("home")
@@ -713,12 +683,6 @@ def step_file(step_id):
     if real is None:
         abort(404)
     return send_file(real, mimetype=MEDIA_TYPES[os.path.splitext(real)[1].lower()], conditional=True)
-
-
-@app.route("/media/<path:filename>")
-def uploaded_video(filename):
-    """旧バージョンでアップロードした動画。"""
-    return send_from_directory(str(UPLOAD_DIR), filename, conditional=True)
 
 
 # =============================================================================
@@ -766,9 +730,7 @@ def render_editor(node):
         tree.setdefault(n["parent_id"], []).append(n)
     # 手順書ごとのステップ数と、動画・画像が付いているステップ数（未完成の「!」を出すため）
     stats = {r["node_id"]: r for r in db.execute(
-        "SELECT node_id, COUNT(*) AS cnt,"
-        " SUM(media_path IS NOT NULL OR video_filename IS NOT NULL) AS filled"
-        " FROM steps GROUP BY node_id")}
+        "SELECT node_id, COUNT(*) AS cnt, COUNT(media_path) AS filled FROM steps GROUP BY node_id")}
     node_id = node["id"] if node else None
     path = node_path(node) if node else []
     is_manual = bool(node) and node["kind"] == "manual"
@@ -778,7 +740,7 @@ def render_editor(node):
         steps=[dict(s, media=step_media(s)) for s in fetch_steps(node_id)] if is_manual else [],
         parent_options=branch_options(descendant_ids(node_id)) if node else [],
         fallback_title=auto_title(path) if is_manual else "",
-        video_dirs=None if node else video_dirs_payload())
+        video_dirs=None if node else {"dirs": dir_status(video_dirs_extra()), "editable": DIRS_EDITABLE})
 
 
 def branch_options(exclude_ids):
@@ -815,10 +777,10 @@ def api_node_create():
     if not label:
         return api_error("ボタン名を入力してください")
     db = get_db()
-    node_id = db.execute("INSERT INTO nodes (parent_id, label, kind, sort_order) VALUES (?, ?, ?, ?)",
-                         (parent_id, label, kind, next_sort("nodes", "parent_id", parent_id))).lastrowid
+    db.execute("INSERT INTO nodes (parent_id, label, kind, sort_order) VALUES (?, ?, ?, ?)",
+               (parent_id, label, kind, next_sort("nodes", "parent_id", parent_id)))
     db.commit()
-    return jsonify(id=node_id, url=url_for("admin_node", node_id=node_id))
+    return jsonify(ok=True)
 
 
 @app.post("/admin/api/nodes/<int:node_id>")
@@ -864,17 +826,10 @@ def api_node_update(node_id):
 @admin_required
 def api_node_delete(node_id):
     """項目を配下ごと削除する。動画フォルダの中のファイルは消さない。"""
-    db = get_db()
     node = fetch_node(node_id)
-    ids = list(descendant_ids(node_id))
-    marks = ",".join("?" * len(ids))
-    uploaded = [r["video_filename"] for r in db.execute(
-        f"SELECT video_filename FROM steps WHERE node_id IN ({marks})", ids)]
-    db.execute(f"DELETE FROM steps WHERE node_id IN ({marks})", ids)
-    db.execute("DELETE FROM nodes WHERE id = ?", (node_id,))  # 配下は ON DELETE CASCADE で消える
+    db = get_db()
+    db.execute("DELETE FROM nodes WHERE id = ?", (node_id,))  # 配下の項目とステップは ON DELETE CASCADE で消える
     db.commit()
-    for filename in uploaded:
-        delete_uploaded(filename)
     if node["parent_id"] is not None:
         return jsonify(redirect=url_for("admin_node", node_id=node["parent_id"]))
     return jsonify(redirect=url_for("admin_index"))
@@ -907,26 +862,23 @@ def api_step_create(node_id):
     """ステップを追加する。media_path を複数渡すと、ファイル 1 つ = 1 ステップでまとめて追加する。"""
     if fetch_node(node_id)["kind"] != "manual":
         return api_error("ステップは「動画手順書」にだけ追加できます")
-    form = request.form
     try:
-        paths = [checked_media_path(p) for p in form.getlist("media_path") if p.strip()]
+        paths = [checked_media_path(p) for p in request.form.getlist("media_path") if p.strip()]
     except ValueError as e:
         return api_error(str(e))
 
     if paths:  # タイトルはファイル名。ファイル名順（01_, 02_, …）に並べる
         paths.sort(key=lambda p: natural_key(os.path.basename(p)))
-        new_steps = [(os.path.splitext(os.path.basename(p))[0], "", p) for p in paths]
+        new_steps = [(os.path.splitext(os.path.basename(p))[0], p) for p in paths]
     else:      # 動画・画像なしのステップを 1 つ
-        title = form.get("title", "").strip() or f"ステップ {len(fetch_steps(node_id)) + 1}"
-        new_steps = [(title, form.get("comment", "").strip(), None)]
+        new_steps = [(f"ステップ {len(fetch_steps(node_id)) + 1}", None)]
 
     db = get_db()
     first = next_sort("steps", "node_id", node_id)
-    ids = [db.execute("INSERT INTO steps (node_id, title, comment, media_path, sort_order) VALUES (?, ?, ?, ?, ?)",
-                      (node_id, title, comment, path, first + offset)).lastrowid
-           for offset, (title, comment, path) in enumerate(new_steps)]
+    db.executemany("INSERT INTO steps (node_id, title, media_path, sort_order) VALUES (?, ?, ?, ?)",
+                   [(node_id, title, path, first + offset) for offset, (title, path) in enumerate(new_steps)])
     db.commit()
-    return jsonify(ids=ids)
+    return jsonify(ok=True)
 
 
 @app.post("/admin/api/steps/<int:step_id>")
@@ -940,7 +892,7 @@ def api_step_update(step_id):
     if not title:
         return api_error("ステップのタイトルは空にできません")
 
-    path, uploaded = step["media_path"], step["video_filename"]
+    path = step["media_path"]
     if form.get("media_path"):
         try:
             path = checked_media_path(form["media_path"])
@@ -948,13 +900,10 @@ def api_step_update(step_id):
             return api_error(str(e))
     elif form.get("remove_media"):
         path = None
-    if path != step["media_path"] or form.get("remove_media"):
-        delete_uploaded(uploaded)  # 旧バージョンの動画が付いていたら入れ替える
-        uploaded = None
 
     db = get_db()
-    db.execute("UPDATE steps SET title = ?, comment = ?, media_path = ?, video_filename = ? WHERE id = ?",
-               (title, comment, path, uploaded, step_id))
+    db.execute("UPDATE steps SET title = ?, comment = ?, media_path = ? WHERE id = ?",
+               (title, comment, path, step_id))
     db.commit()
     return jsonify(ok=True)
 
@@ -962,11 +911,10 @@ def api_step_update(step_id):
 @app.post("/admin/api/steps/<int:step_id>/delete")
 @admin_required
 def api_step_delete(step_id):
-    step = fetch_step(step_id)
+    fetch_step(step_id)  # 無ければ 404
     db = get_db()
     db.execute("DELETE FROM steps WHERE id = ?", (step_id,))
     db.commit()
-    delete_uploaded(step["video_filename"])
     return jsonify(ok=True)
 
 
@@ -980,12 +928,6 @@ def api_step_order():
 
 
 # ---- 動画フォルダ ------------------------------------------------------------
-@app.get("/admin/api/video-dirs")
-@admin_required
-def api_video_dirs():
-    return jsonify(video_dirs_payload())
-
-
 @app.post("/admin/api/video-dirs")
 @admin_required
 def api_video_dirs_edit():
@@ -1003,8 +945,9 @@ def api_video_dirs_edit():
             extra.append(str(check_new_dir(raw, extra)))
     except FolderError as e:
         return api_error(str(e))
-    save_video_dirs(extra)
-    return jsonify(ok=True, **video_dirs_payload())
+    set_setting("video_dirs", json.dumps(extra, ensure_ascii=False))
+    get_db().commit()
+    return jsonify(ok=True)
 
 
 @app.post("/admin/api/video-dirs/browse")
@@ -1038,7 +981,7 @@ def api_settings_update():
 
 
 # =============================================================================
-# 9. エラー / サンプル動画 / 起動
+# 9. エラー画面
 # =============================================================================
 def error_response(code, message):
     if is_xhr():
@@ -1062,129 +1005,4 @@ def too_large(e):
     return error_response(413, "送信されたデータが大きすぎます")
 
 
-@app.cli.command("sample-videos")
-@click.option("--all", "redo", is_flag=True, help="動画・画像が登録済みのステップも作り直す")
-def make_sample_videos(redo):
-    """動画・画像が未登録のステップすべてに、サンプル動画を作って割り当てる。
-
-    使い方:  flask sample-videos        （--all を付けると、登録済みのステップも作り直す）
-
-    架空の申請画面を操作している風の 6 秒のアニメーション。videos/サンプル動画/<手順書名>/ に
-    「01_ステップ名.mp4」の形で作る（共有フォルダなど、ほかの動画フォルダには書き込まない）。
-    必要なライブラリ: pillow, numpy, imageio, imageio-ffmpeg
-    """
-    import imageio
-    import numpy as np
-    from PIL import Image, ImageDraw, ImageFont
-
-    W, H, FPS, SECONDS = 1280, 720, 12, 6
-    font_dir = os.path.join(os.environ.get("WINDIR", "C:/Windows"), "Fonts")
-
-    def font(size, bold=False):
-        for name in (("meiryob.ttc", "YuGothB.ttc") if bold else ("meiryo.ttc", "YuGothM.ttc")):
-            if os.path.exists(os.path.join(font_dir, name)):
-                return ImageFont.truetype(os.path.join(font_dir, name), size)
-        return ImageFont.load_default()
-
-    f_bar, f_menu, f_step, f_title = font(24, True), font(20), font(20, True), font(40, True)
-    f_label, f_btn, f_mark = font(20), font(22, True), font(26, True)
-    navy, side, bg, card, line = (43, 76, 126), (236, 240, 247), (246, 248, 252), (255, 255, 255), (218, 224, 234)
-    text, muted, blue, fill = (40, 48, 62), (130, 140, 155), (52, 120, 220), (196, 214, 245)
-    menu = ["ホーム", "新規申請", "申請一覧", "承認待ち", "設定"]
-    fields = ["申請区分", "日付", "行き先", "目的"]
-
-    def base_frame(entry, manual, step_no, total, title):
-        """動かない部分（架空の申請システムの画面）を描く。"""
-        img = Image.new("RGB", (W, H), bg)
-        d = ImageDraw.Draw(img)
-        d.rectangle([0, 0, W, 60], fill=navy)
-        d.text((24, 15), f"{entry}（サンプル画面）", font=f_bar, fill="white")
-        d.rectangle([0, 60, 220, H], fill=side)
-        for i, item in enumerate(menu):
-            y = 90 + i * 52
-            if i == 1:
-                d.rounded_rectangle([12, y - 8, 208, y + 36], 8, fill=(214, 226, 246))
-            d.text((32, y), item, font=f_menu, fill=navy if i == 1 else text)
-        d.rounded_rectangle([250, 86, W - 30, H - 30], 16, fill=card, outline=line, width=2)
-        d.rounded_rectangle([282, 112, 282 + 150, 148], 18, fill=blue)
-        d.text((300, 117), f"STEP {step_no} / {total}", font=f_step, fill="white")
-        d.text((282, 164), title, font=f_title, fill=text)
-        d.text((284, 222), manual, font=f_label, fill=muted)
-        for i, label in enumerate(fields):
-            y = 280 + i * 74
-            d.text((284, y + 12), label, font=f_label, fill=text)
-            d.rounded_rectangle([420, y, 1000, y + 50], 10, fill=(250, 251, 253), outline=line, width=2)
-        d.text((W - 220, H - 76), "サンプル動画", font=f_mark, fill=(205, 212, 224))
-        return img
-
-    def ease(t):
-        t = max(0.0, min(1.0, t))
-        return t * t * (3 - 2 * t)
-
-    def draw_cursor(d, x, y):
-        pts = [(x, y), (x, y + 30), (x + 8, y + 23), (x + 14, y + 36), (x + 19, y + 34), (x + 13, y + 21), (x + 23, y + 21)]
-        d.polygon(pts, fill="white", outline=(20, 20, 20))
-        d.line(pts + [pts[0]], fill=(20, 20, 20), width=2)
-
-    def render(path, entry, manual, step_no, total, title):
-        base = base_frame(entry, manual, step_no, total, title)
-        button = (1010, 590, 1190, 646)  # 「次へ」ボタン
-        start, target = (330 + (step_no * 97) % 500, 640), (1100, 618)
-        frames = FPS * SECONDS
-        writer = imageio.get_writer(path, fps=FPS, codec="libx264", quality=6, pixelformat="yuv420p",
-                                    macro_block_size=16, ffmpeg_params=["-movflags", "+faststart"])
-        try:
-            for f in range(frames):
-                t = f / (frames - 1)
-                img = base.copy()
-                d = ImageDraw.Draw(img)
-                for i in range(len(fields)):  # 入力欄が順に埋まっていく
-                    p = ease((t - 0.08 - i * 0.13) / 0.14)
-                    if p > 0:
-                        y = 280 + i * 74
-                        d.rounded_rectangle([434, y + 14, 434 + int((300 + i * 60) * p), y + 36], 8, fill=fill)
-                move = ease((t - 0.62) / 0.22)  # 最後にカーソルが「次へ」へ動いてクリック
-                clicked = t > 0.88
-                d.rounded_rectangle(button, 12, fill=(36, 92, 180) if clicked else blue)
-                d.text((button[0] + 62, button[1] + 13), "次へ", font=f_btn, fill="white")
-                cx = start[0] + (target[0] - start[0]) * move
-                cy = start[1] + (target[1] - start[1]) * move
-                if clicked:
-                    r = 14 + int((t - 0.88) / 0.12 * 26)
-                    d.ellipse([cx - r, cy - r, cx + r, cy + r], outline=(255, 255, 255), width=3)
-                draw_cursor(d, int(cx), int(cy))
-                d.rectangle([250, H - 12, 250 + int((W - 280) * t), H - 6], fill=blue)  # 下端の進捗バー
-                writer.append_data(np.asarray(img))
-        finally:
-            writer.close()
-
-    def safe_name(name):
-        """ファイル名・フォルダ名に使えない文字を置き換える。"""
-        return re.sub(r'[\\/:*?"<>|]', "_", name).strip(" .") or "名称未設定"
-
-    made = 0
-    db = get_db()  # flask コマンドの中では、アプリのコンテキストが用意されている
-    for node in db.execute("SELECT * FROM nodes WHERE kind = 'manual' ORDER BY id").fetchall():
-        manual = node["title"] or node["label"]
-        folder = DEFAULT_VIDEO_DIR / "サンプル動画" / safe_name(f"{node['id']:02d}_{manual}")
-        steps = fetch_steps(node["id"])
-        for no, step in enumerate(steps, 1):
-            if (step["media_path"] or step["video_filename"]) and not redo:
-                continue
-            folder.mkdir(parents=True, exist_ok=True)
-            path = folder / safe_name(f"{no:02d}_{step['title']}.mp4")
-            render(str(path), node_path(node)[0]["label"], manual, no, len(steps), step["title"])
-            db.execute("UPDATE steps SET media_path = ? WHERE id = ?",
-                       (stored_path(str(path.resolve())), step["id"]))
-            db.commit()
-            made += 1
-            print(f"[{made}] {node['label']} / STEP {no} {step['title']} -> {path.relative_to(BASE_DIR)}", flush=True)
-    print(f"{made} 本のサンプル動画を作りました")
-    if made and DEFAULT_VIDEO_DIR.resolve() not in [d.resolve() for d in ENV_DIRS]:
-        print(f"※ videos/ が動画フォルダに登録されていません。管理画面の「動画フォルダ」で {DEFAULT_VIDEO_DIR} を追加してください。")
-
-
 init_db()
-
-if __name__ == "__main__":  # python app.py でも、自分の PC だけで試せる（http://127.0.0.1:5000/）
-    app.run()
