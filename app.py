@@ -142,6 +142,11 @@ def api_error(message, code=400):
 
 
 # ---- CSRF / ログイン --------------------------------------------------------
+def same_text(a, b):
+    """2 つの文字列が同じか。かかる時間から中身を推測されない比べ方で、全角文字が混ざっていても比べられる。"""
+    return secrets.compare_digest(a.encode("utf-8"), b.encode("utf-8"))
+
+
 def csrf_token():
     if "_csrf" not in session:
         session["_csrf"] = secrets.token_hex(16)
@@ -152,7 +157,7 @@ def csrf_token():
 def check_csrf():
     if request.method == "POST":
         token = request.headers.get("X-CSRF-Token") or request.form.get("_csrf")
-        if not token or not secrets.compare_digest(token, session.get("_csrf", "")):
+        if not token or not same_text(token, session.get("_csrf", "")):
             abort(400, "フォームの有効期限が切れました。画面を再読み込みしてやり直してください。")
 
 
@@ -228,20 +233,10 @@ def close_db(exc):
 
 
 def init_db():
-    """テーブルを用意する。旧バージョンの DB には足りない列を足し、空ならサンプルを入れる。"""
+    """テーブルを用意する。空ならサンプルを入れる。"""
     with app.app_context():
         db = get_db()
         db.executescript(SCHEMA)
-
-        def columns(table):
-            return [r[1] for r in db.execute(f"PRAGMA table_info({table})")]
-
-        if "title" not in columns("nodes"):
-            db.execute("ALTER TABLE nodes ADD COLUMN title TEXT NOT NULL DEFAULT ''")
-        if "media_path" not in columns("steps"):
-            db.execute("ALTER TABLE steps ADD COLUMN media_path TEXT")
-            if "video_path" in columns("steps"):  # 動画だけを扱っていた頃の列。中身を引き継ぐ
-                db.execute("UPDATE steps SET media_path = video_path")
         if db.execute("SELECT COUNT(*) FROM nodes").fetchone()[0] == 0:
             seed_sample(db)
         db.commit()
@@ -691,7 +686,7 @@ def step_file(step_id):
 @app.route("/admin/login", methods=["GET", "POST"])
 def admin_login():
     if request.method == "POST":
-        if secrets.compare_digest(request.form.get("password", ""), ADMIN_PASSWORD):
+        if same_text(request.form.get("password", ""), ADMIN_PASSWORD):
             session["is_admin"] = True
             flash("ログインしました")
             # ログイン後の戻り先は管理画面の中だけ（外部サイトへ飛ばされないように）

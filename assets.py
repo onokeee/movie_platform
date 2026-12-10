@@ -948,6 +948,7 @@ input.step-title-input { font-weight: 700; font-size: 1.05rem; }
 .dir-list { list-style: none; margin: 0; padding: 0; }
 .dir-list li { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 7px 0; border-bottom: 1px solid var(--line); }
 .dir-list code { flex: 1; min-width: 200px; font-size: .85rem; overflow-wrap: anywhere; }
+.dir-list .badge { white-space: normal; flex: 0 1 auto; }
 .dir-add { display: flex; gap: 8px; flex-wrap: wrap; }
 .dir-add input { flex: 1; min-width: 240px; }
 
