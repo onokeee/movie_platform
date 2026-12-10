@@ -2,7 +2,7 @@
 
 利用者: 画面のボタンを選んでいくと、最終的に「動画手順書」にたどり着く。
 管理者: 選択肢のワークフロー（ツリー）を組み、動画手順書の各ステップに、
-        動画フォルダ（共有ファイルサーバーのマウント先など）の中の動画を割り当てる。
+        動画フォルダ（共有ファイルサーバーのマウント先など）の中の動画や画像を割り当てる。
 
 ファイルは 2 つ:
     app.py     サーバー本体（このファイル）
@@ -10,7 +10,7 @@
 
 このファイルの並び:
     1. 設定            4. 動画フォルダ          7. 管理画面
-    2. アプリ本体      5. ステップと動画        8. 管理画面の API
+    2. アプリ本体      5. ステップと動画・画像  8. 管理画面の API
     3. データベース    6. 利用者画面            9. エラー / サンプル動画 / 起動
 
 起動:  python app.py        （サンプル動画を作る: python app.py sample-videos）
@@ -67,8 +67,13 @@ ADMIN_PASSWORD = os.getenv("ADMIN_PASSWORD", "admin")
 DEFAULT_HOME_QUESTION = "表示したい手順を選んでください"
 KINDS = ("branch", "manual")                    # 項目の種類: 分岐 / 動画手順書
 
-VIDEO_EXTENSIONS = (".mp4", ".webm", ".ogg", ".ogv", ".mov", ".m4v")
-# env で決めた動画フォルダ。画面からは外せない（管理者が決めた土台として残す）。
+# ステップに割り当てられるファイル（拡張子 → ブラウザに伝える種類）。動画フォルダの中の、これらだけを扱う
+VIDEO_TYPES = {".mp4": "video/mp4", ".webm": "video/webm", ".ogg": "video/ogg", ".ogv": "video/ogg",
+               ".mov": "video/quicktime", ".m4v": "video/mp4"}
+IMAGE_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif",
+               ".webp": "image/webp", ".bmp": "image/bmp"}
+MEDIA_TYPES = {**VIDEO_TYPES, **IMAGE_TYPES}
+# env で決めた動画フォルダ（動画・画像の置き場所）。画面からは外せない（管理者が決めた土台として残す）。
 # 広いフォルダ（C:\ や / やユーザーフォルダ直下など）を指定しないこと。
 # 未指定のときは、アプリのフォルダ内の videos/ を使う（共有フォルダが無い環境でもそのまま動く）。
 DEFAULT_VIDEO_DIR = BASE_DIR / "videos"
@@ -102,7 +107,7 @@ app = Flask(__name__, static_folder=None)
 app.jinja_loader = DictLoader(assets.TEMPLATES)
 app.config.update(
     SECRET_KEY=_load_secret_key(),
-    MAX_CONTENT_LENGTH=4 * 1024 * 1024,  # 送られてくるのは文字の入力だけ（動画は受け取らない）
+    MAX_CONTENT_LENGTH=4 * 1024 * 1024,  # 送られてくるのは文字の入力だけ（ファイルは受け取らない）
 )
 
 ASSET_TYPES = {".css": "text/css", ".js": "text/javascript"}
@@ -170,7 +175,7 @@ def inject_globals():
         "default_home_question": DEFAULT_HOME_QUESTION,
         "is_admin": session.get("is_admin", False),
         "default_password": ADMIN_PASSWORD == "admin",
-        "video_ext": " ".join(VIDEO_EXTENSIONS),
+        "media_ext": "動画（%s）と画像（%s）" % (" ".join(VIDEO_TYPES), " ".join(IMAGE_TYPES)),
         "asset_url": asset_url,
         "csrf_token": csrf_token,
     }
@@ -195,7 +200,7 @@ CREATE TABLE IF NOT EXISTS steps (
     node_id        INTEGER NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
     title          TEXT    NOT NULL,
     comment        TEXT    NOT NULL DEFAULT '',
-    video_path     TEXT,                       -- 動画フォルダの中の動画（アプリ内は相対パス、それ以外はサーバー上の絶対パス）
+    media_path     TEXT,                       -- 動画フォルダの中の動画・画像（アプリ内は相対パス、それ以外はサーバー上の絶対パス）
     video_filename TEXT,                       -- 旧バージョンでアップロードした動画（instance/uploads）
     sort_order     INTEGER NOT NULL DEFAULT 0
 );
@@ -234,8 +239,10 @@ def init_db():
 
         if "title" not in columns("nodes"):
             db.execute("ALTER TABLE nodes ADD COLUMN title TEXT NOT NULL DEFAULT ''")
-        if "video_path" not in columns("steps"):
-            db.execute("ALTER TABLE steps ADD COLUMN video_path TEXT")
+        if "media_path" not in columns("steps"):
+            db.execute("ALTER TABLE steps ADD COLUMN media_path TEXT")
+            if "video_path" in columns("steps"):  # 動画だけを扱っていた頃の列。中身を引き継ぐ
+                db.execute("UPDATE steps SET media_path = video_path")
         if db.execute("SELECT COUNT(*) FROM nodes").fetchone()[0] == 0:
             seed_sample(db)
         db.commit()
@@ -386,7 +393,7 @@ def auto_title(path):
 # =============================================================================
 # 4. 動画フォルダ（共有ファイルサーバーのマウント先など）
 #
-#   - 動画は「登録された動画フォルダ」の中にあるものだけを扱う
+#   - 動画・画像は「登録された動画フォルダ」の中にあるものだけを扱う
 #     （env の VIDEO_DIRS ＋ 管理画面から追加した分）
 #   - 画面からはフォルダを 1 階層ずつ辿って選ぶ。登録フォルダの外は、パスを直接渡されても開かない
 #   - シンボリックリンクや .. で登録フォルダの外に出ようとしたら拒否（実パスで比べる）
@@ -493,15 +500,20 @@ def _root_of(real, roots):
     return next((d for d in roots if real == d or d in real.parents), None)
 
 
-def real_video(path, roots):
-    """登録フォルダの中にある動画ファイルなら、その実パス（文字列）。そうでなければ None。"""
+def media_kind(name):
+    """ファイル名から "video" か "image"。"""
+    return "image" if os.path.splitext(name)[1].lower() in IMAGE_TYPES else "video"
+
+
+def real_media(path, roots):
+    """登録フォルダの中にある動画・画像ファイルなら、その実パス（文字列）。そうでなければ None。"""
     try:
         real = Path(path).resolve(strict=True)
         if not real.is_file() or is_noise(real.name):
             return None
     except (OSError, RuntimeError, ValueError, TypeError):
         return None
-    if real.suffix.lower() not in VIDEO_EXTENSIONS:  # 大小は無視（.MP4 と .mp4 が混在しうる）
+    if real.suffix.lower() not in MEDIA_TYPES:  # 大小は無視（.MP4 と .mp4 が混在しうる）
         return None
     return str(real) if _root_of(real, roots) else None
 
@@ -549,12 +561,12 @@ def browse(path, roots):
                 continue
             if p.is_dir():
                 dirs.append({"path": str(p), "name": p.name})
-            elif p.suffix.lower() in VIDEO_EXTENSIONS:
+            elif p.suffix.lower() in MEDIA_TYPES:
                 if len(files) >= MAX_LIST:
                     truncated = True
                     continue
                 st = p.stat()
-                files.append({"path": str(p), "name": p.name, "size": st.st_size,
+                files.append({"path": str(p), "name": p.name, "kind": media_kind(p.name), "size": st.st_size,
                               "mtime": datetime.fromtimestamp(st.st_mtime).strftime("%Y-%m-%d %H:%M")})
         except OSError:
             continue  # 権限の無いもの・壊れたリンクは飛ばす
@@ -569,7 +581,7 @@ def browse(path, roots):
 
 
 # =============================================================================
-# 5. ステップと動画の結び付け
+# 5. ステップと動画・画像の結び付け
 # =============================================================================
 def video_dirs_extra():
     """管理画面から追加した動画フォルダ（settings の video_dirs に JSON で保存）。"""
@@ -601,11 +613,11 @@ def video_dirs_payload():
     return {"dirs": dir_status(video_dirs_extra()), "editable": DIRS_EDITABLE}
 
 
-def stored_video_path(real):
+def stored_path(real):
     """DB に保存する形。アプリのフォルダの中（videos/ など）は相対パスにしておく。
 
     こうしておくと、アプリのフォルダごと別の場所や別の OS（Windows → Linux）へ移しても
-    そのまま再生できる。共有フォルダなど外の場所は、サーバー上の絶対パスのまま保存する。
+    そのまま表示できる。共有フォルダなど外の場所は、サーバー上の絶対パスのまま保存する。
     """
     try:
         return Path(real).relative_to(BASE_DIR).as_posix()
@@ -613,32 +625,37 @@ def stored_video_path(real):
         return real
 
 
-def full_video_path(stored):
-    """stored_video_path の逆。相対パスはアプリのフォルダから数える。"""
+def full_path(stored):
+    """stored_path の逆。相対パスはアプリのフォルダから数える。"""
     return stored if os.path.isabs(stored) else str(BASE_DIR.joinpath(*stored.split("/")))
 
 
-def checked_video_path(raw):
-    """画面から送られてきた動画のパスを確かめ、保存する形にして返す。動画フォルダの外なら ValueError。"""
-    real = real_video(raw, video_roots())
+def checked_media_path(raw):
+    """画面から送られてきたファイルのパスを確かめ、保存する形にして返す。選べないものなら ValueError。"""
+    real = real_media(raw, video_roots())
     if real is None:
-        raise ValueError("その動画は選べません（登録された動画フォルダの外か、見つかりません）。")
-    return stored_video_path(real)
+        raise ValueError("そのファイルは選べません（登録された動画フォルダの外にあるか、動画・画像ではないか、見つかりません）。")
+    return stored_path(real)
 
 
-def step_video(step):
-    """ステップの動画の状態: url（再生できるとき）/ name（画面に出す場所）/ missing（登録済みだが開けない）。"""
-    if step["video_path"]:
-        path = full_video_path(step["video_path"])
-        real = real_video(path, video_roots())
+def step_media(step):
+    """ステップの動画・画像の状態。
+
+    url（表示できるとき）/ kind（"video" か "image"）/ name（画面に出す場所）/ missing（登録済みだが開けない）
+    """
+    if step["media_path"]:
+        path = full_path(step["media_path"])
+        kind = media_kind(path)
+        real = real_media(path, video_roots())
         if real:
-            return {"url": url_for("step_video_file", step_id=step["id"]),
+            return {"url": url_for("step_file", step_id=step["id"]), "kind": kind,
                     "name": display_name(real, video_roots()), "path": real, "missing": False}
-        return {"url": None, "name": os.path.basename(path.replace("\\", "/")), "path": path, "missing": True}
+        return {"url": None, "kind": kind, "name": os.path.basename(path.replace("\\", "/")),
+                "path": path, "missing": True}
     if step["video_filename"]:  # 旧バージョンでアップロードした動画
-        return {"url": url_for("media", filename=step["video_filename"]),
+        return {"url": url_for("uploaded_video", filename=step["video_filename"]), "kind": "video",
                 "name": "以前アップロードした動画", "path": "", "missing": False}
-    return {"url": None, "name": "", "path": "", "missing": False}
+    return {"url": None, "kind": None, "name": "", "path": "", "missing": False}
 
 
 def delete_uploaded(filename):
@@ -671,32 +688,32 @@ def view_node(node_id):
 
     steps = []
     for s in fetch_steps(node_id):
-        video = step_video(s)
-        steps.append({"id": s["id"], "title": s["title"], "comment": s["comment"],
-                      "video_url": video["url"], "video_missing": video["missing"]})
+        media = step_media(s)
+        steps.append({"id": s["id"], "title": s["title"], "comment": s["comment"], "media_url": media["url"],
+                      "media_kind": media["kind"], "media_missing": media["missing"]})
     # 最初のステップで「前へ」を押したときに戻る、直前の選択画面
     back_url = url_for("view_node", node_id=path[-2]["id"]) if len(path) > 1 else url_for("home")
     return render_template("manual.html", node=node, entry=path[0], steps=steps, back_url=back_url,
                            title=node["title"] or auto_title(path))
 
 
-@app.route("/video/<int:step_id>")
-def step_video_file(step_id):
-    """ステップに割り当てた動画を、動画フォルダから直接配信する（コピーは持たない）。
+@app.route("/file/<int:step_id>")
+def step_file(step_id):
+    """ステップに割り当てた動画・画像を、動画フォルダから直接配信する（コピーは持たない）。
 
     URL にはパスを出さず、ステップ番号で引く。配信のたびに「登録された動画フォルダの中か」を
     確かめるので、フォルダの登録を外した後や、リンクで外へ出る細工をされたファイルは配信しない。
-    conditional=True により、シーク（Range 要求）と、差し替え後の再取得（更新日時の確認）に対応する。
+    conditional=True により、動画のシーク（Range 要求）と、差し替え後の再取得（更新日時の確認）に対応する。
     """
-    stored = fetch_step(step_id)["video_path"]
-    real = real_video(full_video_path(stored), video_roots()) if stored else None
+    stored = fetch_step(step_id)["media_path"]
+    real = real_media(full_path(stored), video_roots()) if stored else None
     if real is None:
         abort(404)
-    return send_file(real, conditional=True)
+    return send_file(real, mimetype=MEDIA_TYPES[os.path.splitext(real)[1].lower()], conditional=True)
 
 
 @app.route("/media/<path:filename>")
-def media(filename):
+def uploaded_video(filename):
     """旧バージョンでアップロードした動画。"""
     return send_from_directory(str(UPLOAD_DIR), filename, conditional=True)
 
@@ -744,10 +761,10 @@ def render_editor(node):
     tree = {}  # 親の id → 子の項目（左のツリー用）
     for n in db.execute("SELECT * FROM nodes ORDER BY sort_order, id"):
         tree.setdefault(n["parent_id"], []).append(n)
-    # 手順書ごとのステップ数と、動画が付いているステップ数（未完成の「!」を出すため）
+    # 手順書ごとのステップ数と、動画・画像が付いているステップ数（未完成の「!」を出すため）
     stats = {r["node_id"]: r for r in db.execute(
         "SELECT node_id, COUNT(*) AS cnt,"
-        " SUM(video_path IS NOT NULL OR video_filename IS NOT NULL) AS vids"
+        " SUM(media_path IS NOT NULL OR video_filename IS NOT NULL) AS filled"
         " FROM steps GROUP BY node_id")}
     node_id = node["id"] if node else None
     path = node_path(node) if node else []
@@ -755,7 +772,7 @@ def render_editor(node):
     return render_template(
         "admin/editor.html", node=node, path=path, tree=tree, stats=stats,
         children=[] if is_manual else tree.get(node_id, []),
-        steps=[dict(s, video=step_video(s)) for s in fetch_steps(node_id)] if is_manual else [],
+        steps=[dict(s, media=step_media(s)) for s in fetch_steps(node_id)] if is_manual else [],
         parent_options=branch_options(descendant_ids(node_id)) if node else [],
         fallback_title=auto_title(path) if is_manual else "",
         video_dirs=None if node else video_dirs_payload())
@@ -843,7 +860,7 @@ def api_node_update(node_id):
 @app.post("/admin/api/nodes/<int:node_id>/delete")
 @admin_required
 def api_node_delete(node_id):
-    """項目を配下ごと削除する。動画フォルダの動画ファイルは消さない。"""
+    """項目を配下ごと削除する。動画フォルダの中のファイルは消さない。"""
     db = get_db()
     node = fetch_node(node_id)
     ids = list(descendant_ids(node_id))
@@ -884,25 +901,25 @@ def api_node_order():
 @app.post("/admin/api/nodes/<int:node_id>/steps")
 @admin_required
 def api_step_create(node_id):
-    """ステップを追加する。video_path を複数渡すと、動画 1 本 = 1 ステップでまとめて追加する。"""
+    """ステップを追加する。media_path を複数渡すと、ファイル 1 つ = 1 ステップでまとめて追加する。"""
     if fetch_node(node_id)["kind"] != "manual":
         return api_error("ステップは「動画手順書」にだけ追加できます")
     form = request.form
     try:
-        paths = [checked_video_path(p) for p in form.getlist("video_path") if p.strip()]
+        paths = [checked_media_path(p) for p in form.getlist("media_path") if p.strip()]
     except ValueError as e:
         return api_error(str(e))
 
     if paths:  # タイトルはファイル名。ファイル名順（01_, 02_, …）に並べる
         paths.sort(key=lambda p: natural_key(os.path.basename(p)))
         new_steps = [(os.path.splitext(os.path.basename(p))[0], "", p) for p in paths]
-    else:      # 動画なしのステップを 1 つ
+    else:      # 動画・画像なしのステップを 1 つ
         title = form.get("title", "").strip() or f"ステップ {len(fetch_steps(node_id)) + 1}"
         new_steps = [(title, form.get("comment", "").strip(), None)]
 
     db = get_db()
     first = next_sort("steps", "node_id", node_id)
-    ids = [db.execute("INSERT INTO steps (node_id, title, comment, video_path, sort_order) VALUES (?, ?, ?, ?, ?)",
+    ids = [db.execute("INSERT INTO steps (node_id, title, comment, media_path, sort_order) VALUES (?, ?, ?, ?, ?)",
                       (node_id, title, comment, path, first + offset)).lastrowid
            for offset, (title, comment, path) in enumerate(new_steps)]
     db.commit()
@@ -912,7 +929,7 @@ def api_step_create(node_id):
 @app.post("/admin/api/steps/<int:step_id>")
 @admin_required
 def api_step_update(step_id):
-    """送られてきた項目だけを更新する（タイトル / コメント / 動画の割り当て・解除）。"""
+    """送られてきた項目だけを更新する（タイトル / コメント / 動画・画像の割り当て・解除）。"""
     step = fetch_step(step_id)
     form = request.form
     title = form["title"].strip() if "title" in form else step["title"]
@@ -920,20 +937,20 @@ def api_step_update(step_id):
     if not title:
         return api_error("ステップのタイトルは空にできません")
 
-    path, uploaded = step["video_path"], step["video_filename"]
-    if form.get("video_path"):
+    path, uploaded = step["media_path"], step["video_filename"]
+    if form.get("media_path"):
         try:
-            path = checked_video_path(form["video_path"])
+            path = checked_media_path(form["media_path"])
         except ValueError as e:
             return api_error(str(e))
-    elif form.get("remove_video"):
+    elif form.get("remove_media"):
         path = None
-    if path != step["video_path"] or form.get("remove_video"):
+    if path != step["media_path"] or form.get("remove_media"):
         delete_uploaded(uploaded)  # 旧バージョンの動画が付いていたら入れ替える
         uploaded = None
 
     db = get_db()
-    db.execute("UPDATE steps SET title = ?, comment = ?, video_path = ?, video_filename = ? WHERE id = ?",
+    db.execute("UPDATE steps SET title = ?, comment = ?, media_path = ?, video_filename = ? WHERE id = ?",
                (title, comment, path, uploaded, step_id))
     db.commit()
     return jsonify(ok=True)
@@ -987,10 +1004,10 @@ def api_video_dirs_edit():
     return jsonify(ok=True, **video_dirs_payload())
 
 
-@app.post("/admin/api/videos/browse")
+@app.post("/admin/api/video-dirs/browse")
 @admin_required
-def api_videos_browse():
-    """動画フォルダを 1 階層ぶん開く（フォルダを辿って選ぶ画面用）。"""
+def api_video_dirs_browse():
+    """動画フォルダを 1 階層ぶん開く（フォルダを辿って動画・画像を選ぶ画面用）。"""
     path = request.form.get("path") or None
     try:
         data = browse(path, video_roots())
@@ -1043,7 +1060,7 @@ def too_large(e):
 
 
 def make_sample_videos(redo=False):
-    """動画が未登録のステップすべてに、サンプル動画を作って割り当てる（redo=True なら登録済みも作り直す）。
+    """動画・画像が未登録のステップすべてに、サンプル動画を作って割り当てる（redo=True なら登録済みも作り直す）。
 
     架空の申請画面を操作している風の 6 秒のアニメーション。videos/サンプル動画/<手順書名>/ に
     「01_ステップ名.mp4」の形で作る（共有フォルダなど、ほかの動画フォルダには書き込まない）。
@@ -1146,13 +1163,13 @@ def make_sample_videos(redo=False):
             folder = DEFAULT_VIDEO_DIR / "サンプル動画" / safe_name(f"{node['id']:02d}_{manual}")
             steps = fetch_steps(node["id"])
             for no, step in enumerate(steps, 1):
-                if (step["video_path"] or step["video_filename"]) and not redo:
+                if (step["media_path"] or step["video_filename"]) and not redo:
                     continue
                 folder.mkdir(parents=True, exist_ok=True)
                 path = folder / safe_name(f"{no:02d}_{step['title']}.mp4")
                 render(str(path), node_path(node)[0]["label"], manual, no, len(steps), step["title"])
-                db.execute("UPDATE steps SET video_path = ? WHERE id = ?",
-                           (stored_video_path(str(path.resolve())), step["id"]))
+                db.execute("UPDATE steps SET media_path = ? WHERE id = ?",
+                           (stored_path(str(path.resolve())), step["id"]))
                 db.commit()
                 made += 1
                 print(f"[{made}] {node['label']} / STEP {no} {step['title']} -> {path.relative_to(BASE_DIR)}", flush=True)

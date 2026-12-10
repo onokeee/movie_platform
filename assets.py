@@ -99,18 +99,19 @@ MANUAL_HTML = r"""{% extends "base.html" %}
 {% block main_class %}fit-main{% endblock %}
 {% block body_class %}public fit{% endblock %}
 {% block content %}
-{# 動画をできるだけ大きく見せる配置:
-   横長の画面 … 左に動画（画面の高さいっぱい）、右の列にタイトル・ステップ・説明・前後ボタン
-   縦長の画面 … 上から タイトル / 動画 / ステップ見出し / 説明 / 前後ボタン #}
+{# 動画・画像をできるだけ大きく見せる配置:
+   横長の画面 … 左に動画・画像（画面の高さいっぱい）、右の列にタイトル・ステップ・説明・前後ボタン
+   縦長の画面 … 上から タイトル / 動画・画像 / ステップ見出し / 説明 / 前後ボタン #}
 <section class="manual{% if not steps %} manual-empty{% endif %}">
   {% if steps %}
-  <div class="video-col">
-    <div class="video-pane" data-step-only>
+  <div class="media-col">
+    <div class="media-pane" data-step-only>
       <video id="player" controls playsinline preload="metadata"></video>
-      <div class="no-video" id="no-video" hidden>
-        <div class="no-video-icon">🎬</div>
-        <span id="no-video-text"></span>
+      <div class="no-media" id="no-media" hidden>
+        <div class="no-media-icon">🎬</div>
+        <span id="no-media-text"></span>
       </div>
+      <img id="step-image" alt="" hidden>
     </div>
     <div class="done" id="done" hidden>
       <div class="done-icon">✓</div>
@@ -244,7 +245,7 @@ ADMIN_EDITOR_HTML = r"""{% extends "admin/_layout.html" %}
       {% else %}
         {% set st = stats.get(n.id) %}
         {% if not st %}<span class="flow-warn" title="ステップがまだありません">!</span>
-        {% elif st.vids < st.cnt %}<span class="flow-warn" title="動画が未登録のステップがあります">!</span>{% endif %}
+        {% elif st.filled < st.cnt %}<span class="flow-warn" title="動画・画像が未登録のステップがあります">!</span>{% endif %}
       {% endif %}
     </a>
     {% if tree.get(n.id) %}{{ render(n.id) }}{% endif %}
@@ -311,7 +312,7 @@ ADMIN_EDITOR_HTML = r"""{% extends "admin/_layout.html" %}
         <span class="dirs-title">動画フォルダ</span>
         <span class="badge">{{ video_dirs.dirs|length }}</span>
         {% if ng %}<span class="badge err">{{ ng|length }} 件に問題あり</span>{% endif %}
-        <span class="hint">動画の置き場所。ここに登録したフォルダの中の動画を、手順書のステップに割り当てます</span>
+        <span class="hint">動画・画像の置き場所。ここに登録したフォルダの中の動画や画像を、手順書のステップに割り当てます</span>
       </summary>
       <div class="dirs-body">
         <ul class="dir-list">
@@ -449,27 +450,32 @@ ADMIN_EDITOR_HTML = r"""{% extends "admin/_layout.html" %}
             <span class="handle" title="ドラッグして並べ替え">⠿</span>
             <span class="num">{{ loop.index }}</span>
           </div>
-          <div class="step-video">
-            {% if s.video.url %}
-            <video src="{{ s.video.url }}#t=0.1" controls preload="metadata"></video>
-            <div class="video-file" title="{{ s.video.path or s.video.name }}">{{ s.video.name }}</div>
-            {% elif s.video.missing %}
-            <div class="video-missing">
-              <span class="video-drop-icon">⚠</span>
-              動画ファイルが見つかりません
+          <div class="step-media">
+            {% set what = '画像' if s.media.kind == 'image' else '動画' %}
+            {% if s.media.url %}
+            {% if s.media.kind == 'image' %}
+            <img src="{{ s.media.url }}" alt="" loading="lazy">
+            {% else %}
+            <video src="{{ s.media.url }}#t=0.1" controls preload="metadata"></video>
+            {% endif %}
+            <div class="media-file" title="{{ s.media.path or s.media.name }}">{{ s.media.name }}</div>
+            {% elif s.media.missing %}
+            <div class="media-missing">
+              <span class="media-drop-icon">⚠</span>
+              {{ what }}ファイルが見つかりません
               <small>フォルダがマウントされていないか、ファイルが移動・削除されています</small>
             </div>
-            <div class="video-file missing">{{ s.video.path }}</div>
+            <div class="media-file missing">{{ s.media.path }}</div>
             {% else %}
-            <button type="button" class="video-drop" data-pick-step="{{ s.id }}">
-              <span class="video-drop-icon">🎬</span>
-              フォルダから動画を選ぶ
+            <button type="button" class="media-drop" data-pick-step="{{ s.id }}">
+              <span class="media-drop-icon">🎬</span>
+              フォルダから動画・画像を選ぶ
             </button>
             {% endif %}
-            {% if s.video.url or s.video.missing %}
-            <div class="video-actions">
+            {% if s.media.url or s.media.missing %}
+            <div class="media-actions">
               <button type="button" class="btn small" data-pick-step="{{ s.id }}">選び直す</button>
-              <button type="button" class="btn small danger" data-remove-video="{{ s.id }}">動画を外す</button>
+              <button type="button" class="btn small danger" data-remove-media="{{ s.id }}" data-what="{{ what }}">{{ what }}を外す</button>
             </div>
             {% endif %}
           </div>
@@ -477,7 +483,7 @@ ADMIN_EDITOR_HTML = r"""{% extends "admin/_layout.html" %}
             <input type="text" class="step-title-input" data-save-step="{{ s.id }}" data-field="title"
                    value="{{ s.title }}" placeholder="ステップのタイトル" aria-label="ステップのタイトル">
             <textarea data-save-step="{{ s.id }}" data-field="comment" aria-label="コメント"
-                      placeholder="コメント（動画の右側に表示されます。操作内容や注意点など）">{{ s.comment }}</textarea>
+                      placeholder="コメント（動画・画像の右側に表示されます。操作内容や注意点など）">{{ s.comment }}</textarea>
           </div>
           <button type="button" class="x" data-delete-step="{{ s.id }}" data-name="{{ s.title }}" title="このステップを削除">×</button>
         </li>
@@ -486,10 +492,10 @@ ADMIN_EDITOR_HTML = r"""{% extends "admin/_layout.html" %}
 
       <div class="bulk-drop">
         <div class="bulk-main">＋ ステップを追加</div>
-        <div class="hint">動画をまとめて選ぶと、動画 1 本 = 1 ステップとして、ファイル名順に追加されます（例: 01_ログイン.mp4, 02_入力.mp4）</div>
+        <div class="hint">動画や画像をまとめて選ぶと、ファイル 1 つ = 1 ステップとして、ファイル名順に追加されます（例: 01_ログイン.mp4, 02_入力.png）</div>
         <div class="bulk-actions">
-          <button type="button" class="btn primary" id="pick-many">フォルダから動画を選んで追加</button>
-          <button type="button" class="btn" id="add-empty-step">動画なしでステップを追加</button>
+          <button type="button" class="btn primary" id="pick-many">フォルダから動画・画像を選んで追加</button>
+          <button type="button" class="btn" id="add-empty-step">動画・画像なしでステップを追加</button>
         </div>
       </div>
     </div>
@@ -497,18 +503,18 @@ ADMIN_EDITOR_HTML = r"""{% extends "admin/_layout.html" %}
   </section>
 </div>
 
-{# ---- 動画フォルダを辿って動画を選ぶダイアログ ---- #}
+{# ---- 動画フォルダを辿って動画・画像を選ぶダイアログ ---- #}
 {% if node and node.kind == 'manual' %}
 <div class="modal" id="picker" hidden>
   <div class="modal-box" role="dialog" aria-modal="true" aria-labelledby="picker-title">
     <div class="modal-head">
-      <b id="picker-title">動画を選ぶ</b>
+      <b id="picker-title">動画・画像を選ぶ</b>
       <button type="button" class="x" id="picker-close" title="閉じる" aria-label="閉じる">×</button>
     </div>
     <div class="modal-crumbs" id="picker-crumbs"></div>
     <div class="modal-body" id="picker-list"></div>
     <div class="modal-foot">
-      <span class="hint">表示されるのは、登録された動画フォルダの中の動画だけです（{{ video_ext }}）</span>
+      <span class="hint">選べるのは、登録された動画フォルダの中の{{ media_ext }}です</span>
       <button type="button" class="btn primary" id="picker-add" hidden></button>
     </div>
   </div>
@@ -672,17 +678,17 @@ section.manual {
   grid-template-rows: minmax(0, 1fr);
 }
 section.manual.manual-empty { display: block; max-width: 720px; width: 100%; margin: 0 auto; }
-.video-col { min-width: 0; min-height: 0; display: flex; }
-.video-pane {
+.media-col { min-width: 0; min-height: 0; display: flex; }
+.media-pane {
   flex: 1; min-width: 0; min-height: 0; background: #2b2327; border-radius: var(--radius); overflow: hidden;
   display: flex; align-items: center; justify-content: center; box-shadow: var(--shadow);
 }
-.video-pane video { width: 100%; height: 100%; object-fit: contain; background: transparent; }
-.no-video { color: #c2aeb6; text-align: center; padding: 16px; }
-/* 動画が未登録のときは黒ではなく淡い色の枠にする */
-.video-pane:has(.no-video:not([hidden])) { background: #fbeef2; border: 2px dashed #f0cdd8; box-shadow: none; }
-.video-pane:has(.no-video:not([hidden])) .no-video { color: var(--muted); }
-.no-video-icon { font-size: 2.6rem; margin-bottom: 4px; }
+.media-pane video, .media-pane img { width: 100%; height: 100%; object-fit: contain; background: transparent; }
+.no-media { color: #c2aeb6; text-align: center; padding: 16px; }
+/* 動画・画像が未登録のときは黒ではなく淡い色の枠にする */
+.media-pane:has(.no-media:not([hidden])) { background: #fbeef2; border: 2px dashed #f0cdd8; box-shadow: none; }
+.media-pane:has(.no-media:not([hidden])) .no-media { color: var(--muted); }
+.no-media-icon { font-size: 2.6rem; margin-bottom: 4px; }
 
 .side-col { min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 10px; }
 .manual-head { flex: none; padding: 12px 16px; font-weight: 700; font-size: .9rem; border-bottom: 1px solid var(--line); }
@@ -753,8 +759,8 @@ section.manual .entry-name { margin: 0 2px 4px; font-size: 1rem; }
   .manual-title { flex: 1 1 auto; }
   .manual-title h1 { flex-basis: auto; }
   .stepper { margin: 0; }
-  .video-col { order: 2; flex: none; }
-  .video-pane { flex: none; width: 100%; aspect-ratio: 16 / 9; max-height: calc(100dvh - 420px); min-height: 150px; }
+  .media-col { order: 2; flex: none; }
+  .media-pane { flex: none; width: 100%; aspect-ratio: 16 / 9; max-height: calc(100dvh - 420px); min-height: 150px; }
   .done { flex: none; width: 100%; min-height: 240px; }
   .step-head { order: 3; padding: 8px 14px; }
   .comment-pane { order: 4; }
@@ -900,21 +906,22 @@ input.title-input { font-size: 1.2rem; font-weight: 700; padding: 10px 14px; }
   width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center;
   background: var(--primary); color: #fff; font-weight: 700; font-size: .9rem;
 }
-.step-video { position: relative; border-radius: 8px; }
-.step-video video { display: block; width: 100%; aspect-ratio: 16 / 9; background: #000; border-radius: 8px; }
-.video-actions { display: flex; gap: 6px; margin-top: 6px; }
-.video-file { margin-top: 5px; font-size: .74rem; color: var(--muted); line-height: 1.35; overflow-wrap: anywhere; }
-.video-file.missing { color: var(--warn); }
-.video-drop, .video-missing {
+.step-media { position: relative; border-radius: 8px; }
+.step-media video, .step-media img { display: block; width: 100%; aspect-ratio: 16 / 9; background: #000; border-radius: 8px; }
+.step-media img { object-fit: contain; }
+.media-actions { display: flex; gap: 6px; margin-top: 6px; }
+.media-file { margin-top: 5px; font-size: .74rem; color: var(--muted); line-height: 1.35; overflow-wrap: anywhere; }
+.media-file.missing { color: var(--warn); }
+.media-drop, .media-missing {
   display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center;
   width: 100%; aspect-ratio: 16 / 9; border: 2px dashed #e3ccd4; border-radius: 8px; background: #fef8fa;
   color: var(--muted); font: inherit; font-size: .82rem; font-weight: 400; padding: 8px;
 }
-.video-drop { cursor: pointer; }
-.video-missing { border-color: #f7d9a6; background: var(--warn-soft); color: var(--warn); font-weight: 600; }
-.video-missing small { font-weight: 400; font-size: .72rem; margin-top: 2px; }
-.video-drop:hover { border-color: var(--primary); color: var(--primary); background: var(--primary-soft); }
-.video-drop-icon { font-size: 1.6rem; }
+.media-drop { cursor: pointer; }
+.media-missing { border-color: #f7d9a6; background: var(--warn-soft); color: var(--warn); font-weight: 600; }
+.media-missing small { font-weight: 400; font-size: .72rem; margin-top: 2px; }
+.media-drop:hover { border-color: var(--primary); color: var(--primary); background: var(--primary-soft); }
+.media-drop-icon { font-size: 1.6rem; }
 .step-body { display: grid; gap: 8px; }
 input.step-title-input { font-weight: 700; font-size: 1.05rem; }
 .bulk-drop {
@@ -980,7 +987,7 @@ body.modal-open { overflow: hidden; }
   .editor { grid-template-columns: 1fr; }
   .side { position: static; max-height: 260px; }
   .step-card { grid-template-columns: auto minmax(0, 1fr) auto; }
-  .step-video { grid-column: 2; }
+  .step-media { grid-column: 2; }
   .step-body { grid-column: 2; }
   .step-card > .x { grid-column: 3; grid-row: 1; }
 }
@@ -991,7 +998,7 @@ body.modal-open { overflow: hidden; }
 # JavaScript
 # =============================================================================
 # ---- manual.js … 動画手順書の画面の動き（ステップの切り替え）
-MANUAL_JS = r"""/* 動画手順書のステップ切り替え（動画 / ステップ見出し / 説明 / 前後ボタン） */
+MANUAL_JS = r"""/* 動画手順書のステップ切り替え（動画・画像 / ステップ見出し / 説明 / 前後ボタン） */
 (function () {
   var dataEl = document.getElementById('steps-data');
   if (!dataEl) return;
@@ -1001,9 +1008,9 @@ MANUAL_JS = r"""/* 動画手順書のステップ切り替え（動画 / ステ�
   var $ = function (id) { return document.getElementById(id); };
   var done = $('done');
   var stepOnly = Array.prototype.slice.call(document.querySelectorAll('[data-step-only]')); // 完了画面では隠す部分
-  var player = $('player'), noVideo = $('no-video'), noVideoText = $('no-video-text');
-  var NOT_SET = 'この手順の動画はまだ登録されていません';
-  var NOT_FOUND = '動画を表示できません（動画ファイルが見つからないか、再生できない形式です）';
+  var player = $('player'), image = $('step-image'), noMedia = $('no-media'), noMediaText = $('no-media-text');
+  var NOT_SET = 'この手順の動画・画像はまだ登録されていません';
+  var NOT_FOUND = '動画・画像を表示できません（ファイルが見つからないか、表示できない形式です）';
   var label = $('step-label'), title = $('step-title'), comment = $('step-comment');
   var prevBtn = $('step-prev'), nextBtn = $('step-next');
   var dots = Array.prototype.slice.call(document.querySelectorAll('#step-dots button'));
@@ -1019,18 +1026,27 @@ MANUAL_JS = r"""/* 動画手順書のステップ切り替え（動画 / ステ�
     return 0;
   }
 
-  function hideVideo(message) {
-    player.pause();
-    player.removeAttribute('src');
-    player.load();
-    player.hidden = true;
-    noVideoText.textContent = message;
-    noVideo.hidden = false;
+  // 動画（player）・画像（image）・案内文（noMedia）のうち、el だけを出す
+  function showOnly(el) {
+    [player, image, noMedia].forEach(function (x) { x.hidden = x !== el; });
+    if (el !== player) {   // 動画を止めて手放す
+      player.pause();
+      player.removeAttribute('src');
+      player.load();
+    }
+    if (el !== image) image.removeAttribute('src');
   }
 
-  // 表示中に動画フォルダの動画が読めなくなったとき（共有フォルダの切断・ファイルの移動など）
-  player.addEventListener('error', function () {
-    if (player.getAttribute('src')) hideVideo(NOT_FOUND);
+  function showMessage(message) {
+    noMediaText.textContent = message;
+    showOnly(noMedia);
+  }
+
+  // 表示中に動画フォルダのファイルが読めなくなったとき（共有フォルダの切断・ファイルの移動など）
+  [player, image].forEach(function (el) {
+    el.addEventListener('error', function () {
+      if (el.getAttribute('src')) showMessage(NOT_FOUND);
+    });
   });
 
   function show(i, autoplay) {
@@ -1055,19 +1071,22 @@ MANUAL_JS = r"""/* 動画手順書のステップ切り替え（動画 / ステ�
     }
 
     var s = steps[idx];
-    if (s.video_url) {
-      if (player.getAttribute('src') !== s.video_url) {
-        player.src = s.video_url;
+    if (!s.media_url) {
+      showMessage(s.media_missing ? NOT_FOUND : NOT_SET);
+    } else if (s.media_kind === 'image') {
+      if (image.getAttribute('src') !== s.media_url) image.src = s.media_url;
+      image.alt = s.title;
+      showOnly(image);
+    } else {
+      if (player.getAttribute('src') !== s.media_url) {
+        player.src = s.media_url;
         player.load();
       }
-      player.hidden = false;
-      noVideo.hidden = true;
+      showOnly(player);
       if (autoplay) {
         var p = player.play();
         if (p && p.catch) p.catch(function () { /* 自動再生不可でも無視 */ });
       }
-    } else {
-      hideVideo(s.video_missing ? NOT_FOUND : NOT_SET);
     }
 
     $('step-num').textContent = idx + 1;
@@ -1107,7 +1126,7 @@ ADMIN_JS = r"""/*
  * 管理画面エディタ
  *  - 入力欄は変更するとその場で自動保存
  *  - 選択肢・ステップは ⠿ をドラッグして並べ替え
- *  - 動画は、登録した動画フォルダ（共有ファイルサーバーのマウント先など）を辿って選ぶ
+ *  - 動画・画像は、登録した動画フォルダ（共有ファイルサーバーのマウント先など）を辿って選ぶ
  */
 (function () {
   var ed = document.getElementById('editor');
@@ -1228,23 +1247,23 @@ ADMIN_JS = r"""/*
 
   // ---------- 削除 ----------
   ed.addEventListener('click', function (e) {
-    var btn = e.target.closest('[data-delete-node], [data-delete-step], [data-remove-video], [data-remove-dir]');
+    var btn = e.target.closest('[data-delete-node], [data-delete-step], [data-remove-media], [data-remove-dir]');
     if (!btn) return;
 
     if (btn.dataset.deleteNode) {
-      if (!confirm('「' + btn.dataset.name + '」を削除します。\nその先の選択肢・ステップもすべて削除され、元に戻せません。よろしいですか？\n（動画フォルダの動画ファイルは削除されません）')) return;
+      if (!confirm('「' + btn.dataset.name + '」を削除します。\nその先の選択肢・ステップもすべて削除され、元に戻せません。よろしいですか？\n（動画フォルダの中のファイルは削除されません）')) return;
       post('/admin/api/nodes/' + btn.dataset.deleteNode + '/delete').then(function (res) {
         if (btn.hasAttribute('data-current')) location.href = res.redirect;
         else reload();
       }, fail);
     } else if (btn.dataset.deleteStep) {
-      if (!confirm('ステップ「' + btn.dataset.name + '」を削除します。よろしいですか？\n（動画フォルダの動画ファイルは削除されません）')) return;
+      if (!confirm('ステップ「' + btn.dataset.name + '」を削除します。よろしいですか？\n（動画フォルダの中のファイルは削除されません）')) return;
       post('/admin/api/steps/' + btn.dataset.deleteStep + '/delete').then(function () { reload(); }, fail);
-    } else if (btn.dataset.removeVideo) {
-      if (!confirm('このステップの動画を外します。よろしいですか？\n（動画フォルダの動画ファイルは削除されません）')) return;
-      post('/admin/api/steps/' + btn.dataset.removeVideo, { remove_video: '1' }).then(function () { reload(); }, fail);
+    } else if (btn.dataset.removeMedia) {
+      if (!confirm('このステップの' + btn.dataset.what + 'を外します。よろしいですか？\n（動画フォルダの中のファイルは削除されません）')) return;
+      post('/admin/api/steps/' + btn.dataset.removeMedia, { remove_media: '1' }).then(function () { reload(); }, fail);
     } else if (btn.hasAttribute('data-remove-dir')) {
-      if (!confirm(btn.dataset.removeDir + ' を動画フォルダから外します。よろしいですか？\n（フォルダ自体は削除されません。このフォルダの動画を使っているステップは、動画が表示されなくなります）')) return;
+      if (!confirm(btn.dataset.removeDir + ' を動画フォルダから外します。よろしいですか？\n（フォルダ自体は削除されません。このフォルダの動画・画像を使っているステップは、それらが表示されなくなります）')) return;
       post('/admin/api/video-dirs', { action: 'remove', path: btn.dataset.removeDir })
         .then(function () { reload('video-dirs'); }, fail);
     }
@@ -1318,7 +1337,7 @@ ADMIN_JS = r"""/*
     });
   }
 
-  // ---------- 動画フォルダを辿って動画を選ぶダイアログ ----------
+  // ---------- 動画フォルダを辿って動画・画像を選ぶダイアログ ----------
   function el(tag, attrs, children) {
     var node = document.createElement(tag);
     Object.keys(attrs || {}).forEach(function (k) {
@@ -1342,8 +1361,8 @@ ADMIN_JS = r"""/*
     var crumbsEl = document.getElementById('picker-crumbs');
     var addBtn = document.getElementById('picker-add');
     var titleEl = document.getElementById('picker-title');
-    var stepId = null;   // 動画を割り当てるステップ。null なら「複数選んでステップを追加」
-    var chosen = {};     // 複数選択: 選んだ動画のパス → true（フォルダを移っても覚えておく）
+    var stepId = null;   // 動画・画像を割り当てるステップ。null なら「複数選んでステップを追加」
+    var chosen = {};     // 複数選択: 選んだファイルのパス → true（フォルダを移っても覚えておく）
     var busy = false;
 
     // 前回開いていたフォルダ（次に開くときはそこから始める）
@@ -1354,7 +1373,7 @@ ADMIN_JS = r"""/*
       stepId = forStep || null;
       chosen = {};
       busy = false;
-      titleEl.textContent = stepId ? '動画を選ぶ' : '追加する動画を選ぶ（複数選べます）';
+      titleEl.textContent = stepId ? '動画・画像を選ぶ' : '追加する動画・画像を選ぶ（複数選べます）';
       addBtn.hidden = !!stepId;
       updateAddButton();
       picker.hidden = false;
@@ -1374,7 +1393,7 @@ ADMIN_JS = r"""/*
 
     function updateAddButton() {
       var n = Object.keys(chosen).length;
-      addBtn.textContent = n ? '選んだ ' + n + ' 本をステップとして追加' : '動画を選んでください';
+      addBtn.textContent = n ? '選んだ ' + n + ' 件をステップとして追加' : '動画・画像を選んでください';
       addBtn.disabled = !n || busy;
     }
 
@@ -1390,7 +1409,7 @@ ADMIN_JS = r"""/*
     // first = ダイアログを開いた直後。前回のフォルダが開けなければ一覧へ、フォルダが 1 つだけならその中へ進む
     function browse(path, first) {
       showNote('fs-note', '読み込み中…');
-      post('/admin/api/videos/browse', { path: path }, true).then(function (r) {
+      post('/admin/api/video-dirs/browse', { path: path }, true).then(function (r) {
         if (first && !path && r.dirs.length === 1 && !(r.problems || []).length) { browse(r.dirs[0].path); return; }
         remember(r.path);
         render(r);
@@ -1423,15 +1442,15 @@ ADMIN_JS = r"""/*
       });
       rows = rows.concat(stepId ? fileRowsSingle(r.files) : fileRowsMulti(r.files));
 
-      if (r.truncated) rows.push(el('div', { 'class': 'fs-note' }, '動画が多いため、一部だけ表示しています。フォルダを分けてください。'));
+      if (r.truncated) rows.push(el('div', { 'class': 'fs-note' }, 'ファイルが多いため、一部だけ表示しています。フォルダを分けてください。'));
       if (!r.path && !r.dirs.length) {
         rows.push(el('div', { 'class': 'fs-note' }, [
           '開ける動画フォルダがありません。',
           el('a', { href: '/admin#video-dirs' }, 'トップ画面の「動画フォルダ」'),
-          'で、動画を置いたフォルダを登録してください。'
+          'で、動画や画像を置いたフォルダを登録してください。'
         ]));
       } else if (r.path && !r.dirs.length && !r.files.length) {
-        rows.push(el('div', { 'class': 'fs-note' }, 'このフォルダには動画がありません。'));
+        rows.push(el('div', { 'class': 'fs-note' }, 'このフォルダには、選べる動画・画像がありません。'));
       }
       listEl.textContent = '';
       rows.forEach(function (node) { listEl.appendChild(node); });
@@ -1440,14 +1459,15 @@ ADMIN_JS = r"""/*
 
     function fileMeta(f) { return metaCell(fmtSize(f.size) + ' ・ ' + f.mtime); }
 
-    // 1 本だけ選ぶ: クリックでそのステップに割り当てる
+    // 1 つだけ選ぶ: クリックでそのステップに割り当てる
     function fileRowsSingle(files) {
       return files.map(function (f) {
-        return row('button', 'fs-row file', function () { assign(f); }, [iconCell('🎬'), nameCell(f.name), fileMeta(f)]);
+        var icon = f.kind === 'image' ? '🖼' : '🎬';
+        return row('button', 'fs-row file', function () { assign(f); }, [iconCell(icon), nameCell(f.name), fileMeta(f)]);
       });
     }
 
-    // 複数選ぶ: チェックを付ける（2 本以上あるフォルダには「すべて選ぶ」を出す）
+    // 複数選ぶ: チェックを付ける（2 つ以上あるフォルダには「すべて選ぶ」を出す）
     function fileRowsMulti(files) {
       var rows = [], boxes = [], all = null;
       function allChosen() { return files.every(function (f) { return chosen[f.path]; }); }
@@ -1460,7 +1480,7 @@ ADMIN_JS = r"""/*
           files.forEach(function (f, i) { set(f, all.checked); boxes[i].checked = all.checked; });
           updateAddButton();
         });
-        rows.push(row('label', 'fs-row all', null, [all, nameCell('このフォルダの動画をすべて選ぶ（' + files.length + ' 本）')]));
+        rows.push(row('label', 'fs-row all', null, [all, nameCell('このフォルダの動画・画像をすべて選ぶ（' + files.length + ' 件）')]));
       }
       files.forEach(function (f) {
         var box = el('input', { type: 'checkbox' });
@@ -1479,7 +1499,7 @@ ADMIN_JS = r"""/*
     function assign(file) {
       if (busy) return;
       busy = true;
-      post('/admin/api/steps/' + stepId, { video_path: file.path })
+      post('/admin/api/steps/' + stepId, { media_path: file.path })
         .then(function () { reload(); }, function (err) { busy = false; fail(err); });
     }
 
@@ -1488,7 +1508,7 @@ ADMIN_JS = r"""/*
       if (!paths.length || busy) return;
       busy = true;
       updateAddButton();
-      post('/admin/api/nodes/' + nodeId + '/steps', { video_path: paths })
+      post('/admin/api/nodes/' + nodeId + '/steps', { media_path: paths })
         .then(function () { reload('last-step'); }, function (err) { busy = false; updateAddButton(); fail(err); });
     });
 
