@@ -13,7 +13,10 @@
     2. アプリ本体      5. ステップと動画・画像  8. 管理画面の API
     3. データベース    6. 利用者画面            9. エラー / サンプル動画 / 起動
 
-起動:  python app.py        （サンプル動画を作る: python app.py sample-videos）
+起動（このフォルダで）:  flask run --host 0.0.0.0 --port 5000
+    --host 0.0.0.0 … ほかの PC からも開けるようにする（自分の PC だけで使うなら省略）
+    --port         … 待ち受けるポート番号
+サンプル動画を作る:      flask sample-videos
 """
 import hashlib
 import json
@@ -21,11 +24,11 @@ import os
 import re
 import secrets
 import sqlite3
-import sys
 from datetime import datetime
 from functools import wraps
 from pathlib import Path
 
+import click
 from flask import (Flask, Response, abort, flash, g, jsonify, redirect, render_template,
                    request, send_file, send_from_directory, session, url_for)
 from jinja2 import DictLoader
@@ -1059,8 +1062,12 @@ def too_large(e):
     return error_response(413, "送信されたデータが大きすぎます")
 
 
-def make_sample_videos(redo=False):
-    """動画・画像が未登録のステップすべてに、サンプル動画を作って割り当てる（redo=True なら登録済みも作り直す）。
+@app.cli.command("sample-videos")
+@click.option("--all", "redo", is_flag=True, help="動画・画像が登録済みのステップも作り直す")
+def make_sample_videos(redo):
+    """動画・画像が未登録のステップすべてに、サンプル動画を作って割り当てる。
+
+    使い方:  flask sample-videos        （--all を付けると、登録済みのステップも作り直す）
 
     架空の申請画面を操作している風の 6 秒のアニメーション。videos/サンプル動画/<手順書名>/ に
     「01_ステップ名.mp4」の形で作る（共有フォルダなど、ほかの動画フォルダには書き込まない）。
@@ -1156,23 +1163,22 @@ def make_sample_videos(redo=False):
         return re.sub(r'[\\/:*?"<>|]', "_", name).strip(" .") or "名称未設定"
 
     made = 0
-    with app.app_context():
-        db = get_db()
-        for node in db.execute("SELECT * FROM nodes WHERE kind = 'manual' ORDER BY id").fetchall():
-            manual = node["title"] or node["label"]
-            folder = DEFAULT_VIDEO_DIR / "サンプル動画" / safe_name(f"{node['id']:02d}_{manual}")
-            steps = fetch_steps(node["id"])
-            for no, step in enumerate(steps, 1):
-                if (step["media_path"] or step["video_filename"]) and not redo:
-                    continue
-                folder.mkdir(parents=True, exist_ok=True)
-                path = folder / safe_name(f"{no:02d}_{step['title']}.mp4")
-                render(str(path), node_path(node)[0]["label"], manual, no, len(steps), step["title"])
-                db.execute("UPDATE steps SET media_path = ? WHERE id = ?",
-                           (stored_path(str(path.resolve())), step["id"]))
-                db.commit()
-                made += 1
-                print(f"[{made}] {node['label']} / STEP {no} {step['title']} -> {path.relative_to(BASE_DIR)}", flush=True)
+    db = get_db()  # flask コマンドの中では、アプリのコンテキストが用意されている
+    for node in db.execute("SELECT * FROM nodes WHERE kind = 'manual' ORDER BY id").fetchall():
+        manual = node["title"] or node["label"]
+        folder = DEFAULT_VIDEO_DIR / "サンプル動画" / safe_name(f"{node['id']:02d}_{manual}")
+        steps = fetch_steps(node["id"])
+        for no, step in enumerate(steps, 1):
+            if (step["media_path"] or step["video_filename"]) and not redo:
+                continue
+            folder.mkdir(parents=True, exist_ok=True)
+            path = folder / safe_name(f"{no:02d}_{step['title']}.mp4")
+            render(str(path), node_path(node)[0]["label"], manual, no, len(steps), step["title"])
+            db.execute("UPDATE steps SET media_path = ? WHERE id = ?",
+                       (stored_path(str(path.resolve())), step["id"]))
+            db.commit()
+            made += 1
+            print(f"[{made}] {node['label']} / STEP {no} {step['title']} -> {path.relative_to(BASE_DIR)}", flush=True)
     print(f"{made} 本のサンプル動画を作りました")
     if made and DEFAULT_VIDEO_DIR.resolve() not in [d.resolve() for d in ENV_DIRS]:
         print(f"※ videos/ が動画フォルダに登録されていません。管理画面の「動画フォルダ」で {DEFAULT_VIDEO_DIR} を追加してください。")
@@ -1180,9 +1186,5 @@ def make_sample_videos(redo=False):
 
 init_db()
 
-if __name__ == "__main__":
-    if sys.argv[1:2] == ["sample-videos"]:
-        make_sample_videos(redo="--all" in sys.argv)
-    else:
-        app.run(host=os.getenv("HOST", "127.0.0.1"), port=int(os.getenv("PORT", "5000")),
-                debug=os.getenv("FLASK_DEBUG") == "1")
+if __name__ == "__main__":  # python app.py でも、自分の PC だけで試せる（http://127.0.0.1:5000/）
+    app.run()

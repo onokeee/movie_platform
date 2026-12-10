@@ -274,7 +274,7 @@ ADMIN_EDITOR_HTML = r"""{% extends "admin/_layout.html" %}
     </div>
   </aside>
 
-  <section class="pane">
+  <section>
     {% if default_password %}
     <div class="warning-box">管理者パスワードが初期値（admin）のままです。環境変数 <code>ADMIN_PASSWORD</code> を設定してください。</div>
     {% endif %}

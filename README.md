@@ -5,10 +5,21 @@
 
 ## 起動
 
+アプリのフォルダ（`app.py` のある場所）で、次を実行します。
+
 ```powershell
 pip install -r requirements.txt
-python app.py
 ```
+
+```powershell
+flask run --host 0.0.0.0 --port 5000
+```
+
+- `--host 0.0.0.0` … ほかの PC からも開けるようにします（自分の PC だけで使うなら省略できます）
+- `--port 5000` … 待ち受けるポート番号です（空いている番号に変えられます）
+- 別のフォルダから起動するときは `flask --app /path/to/app.py run --host 0.0.0.0 --port 5000` のように、`app.py` の場所を指定します
+
+起動したら、ブラウザで開きます（ほかの PC からは `127.0.0.1` をサーバーの名前か IP アドレスに置き換えます）。
 
 - 利用者画面: http://127.0.0.1:5000/
 - 管理画面: http://127.0.0.1:5000/admin （初期パスワード `admin`）
@@ -52,7 +63,7 @@ python app.py
 （`pip install pillow numpy imageio imageio-ffmpeg` が必要）。
 
 ```powershell
-python app.py sample-videos
+flask sample-videos
 ```
 
 ## ファイル構成
@@ -74,7 +85,6 @@ python app.py sample-videos
 | `VIDEO_DIRS` | `./videos` | 動画フォルダ（複数は `;` 区切り）。上の「動画・画像の置き場所」を参照 |
 | `VIDEO_DIRS_EDITABLE` | `true` | 管理画面から動画フォルダを追加・削除できるようにするか（`false` なら `VIDEO_DIRS` の指定だけ） |
 | `VIDEO_MAX_LIST` | `2000` | フォルダ選択の画面で、1 フォルダに表示するファイルの最大数 |
-| `HOST` / `PORT` | `127.0.0.1` / `5000` | 待ち受け先（社内公開する場合は `HOST=0.0.0.0`） |
 | `SECRET_KEY` | 自動生成 | セッション署名鍵（未指定なら `instance/secret_key` に保存） |
 
 ## 使い方
@@ -101,8 +111,12 @@ python app.py sample-videos
 - 「移動・種類の変更・削除」を開くと、項目を配下ごと別の場所へ移動できます。
 
 ## 本番運用のメモ
-- `python app.py` は開発用サーバーです。社内公開する場合は `pip install waitress` の上で
-  `waitress-serve --host 0.0.0.0 --port 5000 app:app` などで起動してください。
+- 環境変数は、起動コマンドの前に指定します（Linux の例）。
+  ```bash
+  ADMIN_PASSWORD='決めたパスワード' VIDEO_DIRS=/mnt/share/動画手順 flask run --host 0.0.0.0 --port 5000
+  ```
+- `flask run` は Flask に付属の簡易サーバーです。利用者が多い場合は、`pip install waitress` の上で
+  `waitress-serve --host 0.0.0.0 --port 5000 app:app` で起動することもできます。
 - Linux で共有ファイルサーバーの動画・画像を使う場合は、起動前に `VIDEO_DIRS` にマウント先を指定するか、
   起動後に管理画面の「動画フォルダ」で追加してください。
 - 以前のバージョンでアップロードした動画（`instance/uploads/`）は、そのまま再生できます。
