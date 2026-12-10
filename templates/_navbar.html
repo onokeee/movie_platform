@@ -1,0 +1,14 @@
+{# crumbs = [ホーム, 最初の入り口, その先の選択…]。
+   入り口の名称は常に表示し、フローには「その先の選択」だけを並べる（クリックでそこへ戻る）。
+   show_flow = false（動画手順書の画面）のときはフローを出さない。 #}
+{% set entry = crumbs[1] %}
+<div class="entry-name">{{ entry.label }}</div>
+{% if (show_flow is not defined or show_flow) and crumbs[2:] %}
+<nav class="navbar" aria-label="選択結果">
+  <ol class="crumbs">
+    {% for c in crumbs[2:] %}
+    <li><a href="{{ c.url }}"{% if loop.last %} class="current" aria-current="page"{% endif %}>{{ c.label }}</a></li>
+    {% endfor %}
+  </ol>
+</nav>
+{% endif %}

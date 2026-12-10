@@ -1,0 +1,75 @@
+{% extends "base.html" %}
+{% block title %}{{ title }} - {{ app_title }}{% endblock %}
+{% block main_class %}fit-main{% endblock %}
+{% block body_class %}public fit{% endblock %}
+{% block content %}
+{# 動画をできるだけ大きく見せる配置:
+   横長の画面 … 左に動画（画面の高さいっぱい）、右の列にタイトル・ステップ・説明・前後ボタン
+   縦長の画面 … 上から タイトル / 動画 / ステップ見出し / 説明 / 前後ボタン #}
+<section class="manual{% if not steps %} manual-empty{% endif %}">
+  {% if steps %}
+  <div class="video-col">
+    <div class="video-pane" data-step-only>
+      <video id="player" controls playsinline preload="metadata"></video>
+      <div class="no-video" id="no-video" hidden>
+        <div class="no-video-icon">🎬</div>
+        <span id="no-video-text"></span>
+      </div>
+    </div>
+    <div class="done" id="done" hidden>
+      <div class="done-icon">✓</div>
+      <h2>すべてのステップが完了しました</h2>
+      <p>お疲れさまでした。</p>
+      <div class="done-actions">
+        <button type="button" class="btn" id="restart">最初のステップから見る</button>
+        <a class="btn primary" href="{{ url_for('home') }}">ホームへ戻る</a>
+      </div>
+    </div>
+  </div>
+  {% endif %}
+
+  <div class="side-col">
+    <div class="side-head">
+      {% with show_flow = false %}{% include "_navbar.html" %}{% endwith %}
+      <header class="manual-title">
+        <span class="manual-kicker">動画手順書</span>
+        <h1>{{ title }}</h1>
+        {% if node.description %}<p class="lead">{{ node.description }}</p>{% endif %}
+      </header>
+      {% if steps %}
+      <ol class="stepper" id="step-dots" aria-label="ステップ一覧">
+        {% for s in steps %}
+        <li><button type="button" data-index="{{ loop.index0 }}" title="{{ loop.index }}. {{ s.title }}">{{ loop.index }}</button></li>
+        {% endfor %}
+      </ol>
+      {% endif %}
+    </div>
+
+    {% if steps %}
+    <div class="step-head" data-step-only>
+      <div class="step-num" id="step-num"></div>
+      <div>
+        <div class="step-label" id="step-label"></div>
+        <h2 id="step-title"></h2>
+      </div>
+    </div>
+    <div class="comment-pane" data-step-only>
+      <div class="comment-head">このステップの説明</div>
+      <div class="comment" id="step-comment"></div>
+    </div>
+    <div class="side-spacer"></div>
+    <div class="step-controls">
+      <button type="button" class="btn big" id="step-prev" data-back-url="{{ crumbs[-2].url }}">◀ 前のステップ</button>
+      <button type="button" class="btn big primary" id="step-next">次のステップ ▶</button>
+    </div>
+    <script type="application/json" id="steps-data">{{ steps|tojson }}</script>
+    {% else %}
+    <div class="empty">この手順書にはまだステップが登録されていません。</div>
+    <div class="step-controls"><a class="btn big" href="{{ crumbs[-2].url }}">◀ 選択画面に戻る</a></div>
+    {% endif %}
+  </div>
+</section>
+{% endblock %}
+{% block scripts %}
+<script src="{{ url_for('static', filename='manual.js') }}"></script>
+{% endblock %}
