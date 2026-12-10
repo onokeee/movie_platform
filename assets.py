@@ -611,6 +611,9 @@ h1, h2, h3 { line-height: 1.35; }
 
 # ---- public.css … 利用者画面のスタイル
 PUBLIC_CSS = r"""/* 利用者画面（選択画面・動画手順書） */
+/* 区切りのない長い文字（英数字の連続・URL など）も、枠の中で折り返す */
+.public main { overflow-wrap: anywhere; }
+
 /* ---------- 最初の入り口の名称（常時表示・リンクではない） ---------- */
 .entry-name { margin: 0 4px 12px; font-size: 1.25rem; font-weight: 700; }
 
@@ -624,7 +627,7 @@ PUBLIC_CSS = r"""/* 利用者画面（選択画面・動画手順書） */
   flex: 1; display: flex; align-items: center; flex-wrap: wrap; row-gap: 6px;
   list-style: none; margin: 0; padding: 4px; gap: 0; scrollbar-width: thin;
 }
-.crumbs li { display: flex; align-items: center; white-space: nowrap; }
+.crumbs li { display: flex; align-items: center; }
 /* 先頭の項目にも矢印を付ける（入り口の名称から続く選択だと分かるように） */
 .crumbs li::before { content: "→"; color: #c2aeb6; margin: 0 8px; }
 .crumbs li:first-child::before { margin-left: 4px; }
@@ -759,11 +762,12 @@ section.manual .entry-name { margin: 0 2px 4px; font-size: 1rem; }
   .manual-title { flex: 1 1 auto; }
   .manual-title h1 { flex-basis: auto; }
   .stepper { margin: 0; }
-  .media-col { order: 2; flex: none; }
+  /* 見出しや説明が長くて高さが足りないときは、動画・画像の枠のほうを縮めて、説明欄を残す */
+  .media-col { order: 2; flex: 0 1 auto; min-height: 150px; }
   .media-pane { flex: none; width: 100%; aspect-ratio: 16 / 9; max-height: calc(100dvh - 420px); min-height: 150px; }
   .done { flex: none; width: 100%; min-height: 240px; }
   .step-head { order: 3; padding: 8px 14px; }
-  .comment-pane { order: 4; }
+  .comment-pane { order: 4; min-height: 110px; }
   .side-spacer { order: 4; }
   .step-controls { order: 5; }
 }
