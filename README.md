@@ -50,8 +50,18 @@ python app.py
 （`pip install pillow numpy imageio imageio-ffmpeg` が必要）。
 
 ```powershell
-python tools/make_sample_videos.py
+python app.py sample-videos
 ```
+
+## ファイル構成
+
+| ファイル | 内容 |
+|---|---|
+| `app.py` | サーバー本体（設定・データベース・動画フォルダ・利用者画面・管理画面・API） |
+| `assets.py` | 画面のテンプレート（HTML）・CSS・JavaScript |
+| `requirements.txt` | 必要なライブラリ |
+| `instance/` | 設定データ（`navi.db`）とセッション署名鍵。起動時に自動で作られます（git には入れません） |
+| `videos/` | 既定の動画フォルダ。起動時に自動で作られます（git には入れません） |
 
 ## 設定（環境変数）
 
